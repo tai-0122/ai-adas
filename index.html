@@ -1,11 +1,22 @@
+<!--
+ * ============================================================================
+ * AIカメラ運転支援モニター (ADAS) 完全全画面 PWA版（GitHub Pages用）
+ * ============================================================================
+ * バージョン: v1.1.0 (PWA Fullscreen)
+ * 更新日時:   2026/12/21
+ * 内容:       青いGAS帯を完全排除した全画面アプリ版
+ *             FCW衝突警報 / HMW車間警告 / TMN前車発進 / 青信号発進通知
+ *             ログ記録のみ裏側で GAS doPost() へ送信
+ * ============================================================================
+-->
 <!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>AIカメラ運転支援</title>
 
-  <!-- ★ iPhoneホーム画面アイコン設定（同じフォルダに icon.png を置く） -->
+  <!-- ★ iPhoneホーム画面アイコン＆完全全画面設定 -->
   <link rel="apple-touch-icon" sizes="180x180" href="./icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,96 +26,785 @@
   <link rel="manifest" href="./launcher_manifest.json">
   <meta name="theme-color" content="#020617">
 
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- TensorFlow.js & COCO-SSD（ブラウザ内エッジAI物体検出） -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { -webkit-tap-highlight-color: transparent; user-select: none; }
     body {
       background: #020617;
       color: #f8fafc;
+      margin: 0;
+      overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      text-align: center;
     }
-    .icon-preview {
-      width: 96px;
-      height: 96px;
-      border-radius: 22px;
-      margin-bottom: 20px;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
-      object-fit: cover;
-      background: #1e293b;
+    /* iPhoneのノッチ・ダイナミックアイランド回避用 */
+    .safe-top {
+      padding-top: max(12px, env(safe-area-inset-top));
     }
-    h1 {
-      font-size: 20px;
-      font-weight: 800;
-      margin-bottom: 10px;
+    .safe-bottom {
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
     }
-    p {
-      font-size: 13px;
-      color: #94a3b8;
-      line-height: 1.6;
-      margin-bottom: 24px;
-      max-width: 300px;
+    .alert-flash {
+      animation: flashRed 0.35s infinite alternate;
     }
-    .btn {
-      display: inline-block;
-      background: #0284c7;
-      color: #ffffff;
-      text-decoration: none;
-      font-weight: 800;
-      font-size: 15px;
-      padding: 14px 28px;
-      border-radius: 14px;
-      box-shadow: 0 6px 18px rgba(2, 132, 199, 0.4);
+    @keyframes flashRed {
+      from { box-shadow: inset 0 0 0 0 rgba(239, 68, 68, 0); }
+      to   { box-shadow: inset 0 0 0 18px rgba(239, 68, 68, 0.9); }
     }
-    .btn:active { transform: scale(0.97); }
-    .note {
-      margin-top: 28px;
-      font-size: 11px;
-      color: #64748b;
-      line-height: 1.5;
-      border: 1px solid #1e293b;
-      background: #0f172a;
-      padding: 12px 14px;
-      border-radius: 12px;
-      max-width: 320px;
+    .notice-flash {
+      animation: flashGreen 0.5s ease-out 2;
+    }
+    @keyframes flashGreen {
+      0%, 100% { box-shadow: inset 0 0 0 0 rgba(16, 185, 129, 0); }
+      50%      { box-shadow: inset 0 0 0 16px rgba(16, 185, 129, 0.9); }
     }
   </style>
 </head>
-<body>
-  <img src="./icon.png" alt="アプリアイコン" class="icon-preview" onerror="this.style.display='none'">
-  <h1>AIカメラ運転支援</h1>
-  <p>自動でアプリ画面へ移動します。<br>切り替わらない場合は下のボタンを押してください。</p>
+<body class="h-[100dvh] w-screen flex flex-col relative">
 
-  <!-- ★ ご自身のGASウェブアプリURL -->
-  <a id="launch-link" class="btn" href="https://script.google.com/macros/s/AKfycbyTqJ8Zfn_uXISq5qQW5FN3zlgVaSYL9NHkvr_GoQljC_lYkxAvvnjv6zvJgOZuyTqZlg/exec">
-    🚀 アプリを開く
-  </a>
+  <!-- カメラ映像＆AI検出オーバーレイ -->
+  <div id="viewport" class="relative flex-1 bg-black overflow-hidden">
+    <video id="camera-video" playsinline muted autoplay class="absolute inset-0 w-full h-full object-cover"></video>
+    <canvas id="overlay-canvas" class="absolute inset-0 w-full h-full object-cover pointer-events-none"></canvas>
+    <!-- 信号色判定用の非表示キャンバス -->
+    <canvas id="sample-canvas" class="hidden"></canvas>
 
-  <div class="note">
-    <strong>📱 初めて使う方へ</strong><br>
-    Safariの共有ボタン（□↑）から<br>
-    「<strong>ホーム画面に追加</strong>」を押すと、<br>
-    専用アイコンがホーム画面に並びます。
+    <!-- 上部HUD（ステータスバー） -->
+    <div class="safe-top absolute top-0 left-0 right-0 px-3 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 to-transparent z-20">
+      <div class="flex items-center gap-2 min-w-0">
+        <span id="ai-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800/90 border border-slate-600 text-slate-200 truncate">
+          AI準備中...
+        </span>
+        <span id="speed-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800/90 border border-slate-600 text-sky-300 tabular-nums shrink-0">
+          -- km/h
+        </span>
+        <span id="log-badge" onclick="flushAdasLogsNow(true)" class="hidden px-2 py-1 rounded-full text-[11px] font-bold bg-amber-900/90 border border-amber-500 text-amber-200 tabular-nums shrink-0 cursor-pointer">
+          未送信:0
+        </span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" onclick="toggleTestMenu()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600/90 active:bg-indigo-700 border border-indigo-400/50">
+          🧪 テスト
+        </button>
+        <button type="button" onclick="toggleSettings()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800/90 active:bg-slate-700 border border-slate-600">
+          ⚙️
+        </button>
+      </div>
+    </div>
+
+    <!-- 中央アラート通知バナー -->
+    <div id="alert-banner" class="hidden absolute top-24 left-4 right-4 z-30 rounded-2xl p-4 text-center shadow-2xl border-2">
+      <div id="alert-title" class="text-2xl font-black tracking-wide"></div>
+      <div id="alert-sub" class="text-sm font-bold mt-1 opacity-90"></div>
+    </div>
+
+    <!-- 下部メトリクスバー -->
+    <div class="safe-bottom absolute bottom-0 left-0 right-0 px-3 pt-3 bg-gradient-to-t from-black/90 via-black/60 to-transparent z-20">
+      <div class="grid grid-cols-3 gap-2 mb-2.5 text-center">
+        <div class="bg-slate-900/80 border border-slate-700 rounded-xl py-2 px-1">
+          <div class="text-[10px] text-slate-400 font-bold">推定車間</div>
+          <div id="metric-dist" class="text-lg font-black text-white tabular-nums">-- m</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-700 rounded-xl py-2 px-1">
+          <div class="text-[10px] text-slate-400 font-bold">衝突余裕(TTC)</div>
+          <div id="metric-ttc" class="text-lg font-black text-white tabular-nums">-- 秒</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-700 rounded-xl py-2 px-1">
+          <div class="text-[10px] text-slate-400 font-bold">信号状態</div>
+          <div id="metric-signal" class="text-lg font-black text-slate-300">--</div>
+        </div>
+      </div>
+
+      <div class="flex gap-2">
+        <button id="start-btn" type="button" onclick="toggleCamera()" class="flex-1 py-3.5 rounded-xl bg-sky-600 active:bg-sky-700 text-white font-black text-base shadow-lg">
+          📷 カメラ＆AI監視を開始
+        </button>
+        <button type="button" onclick="unlockAndTestAudio()" class="px-4 py-3.5 rounded-xl bg-slate-800 active:bg-slate-700 border border-slate-600 text-white font-bold text-base" title="音声有効化・テスト">
+          🔊
+        </button>
+      </div>
+      <!-- 画面右下の目立たないバージョン表示 -->
+      <div class="text-right text-[9px] text-white/35 mt-1 pr-0.5 pointer-events-none">v1.1.0 PWA (2026/12/21)</div>
+    </div>
+  </div>
+
+  <!-- テストメニューモーダル -->
+  <div id="test-modal" class="hidden fixed inset-0 bg-black/75 z-40 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-xs space-y-2.5 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-700 pb-2 mb-2">
+        <h3 class="font-bold text-base">🧪 動作テスト（机上用）</h3>
+        <button type="button" onclick="toggleTestMenu()" class="text-xs px-2.5 py-1 bg-slate-800 rounded-lg border border-slate-600">閉じる</button>
+      </div>
+      <button type="button" onclick="simulateEvent('fcw')" class="w-full py-3 rounded-xl bg-red-600 font-bold text-sm">💥 前車衝突アラーム（FCW）</button>
+      <button type="button" onclick="simulateEvent('hmw')" class="w-full py-3 rounded-xl bg-amber-600 font-bold text-sm">📏 前車車間アラーム（HMW）</button>
+      <button type="button" onclick="simulateEvent('tmn')" class="w-full py-3 rounded-xl bg-sky-600 font-bold text-sm">🚗💨 前車発進お知らせ</button>
+      <button type="button" onclick="simulateEvent('green')" class="w-full py-3 rounded-xl bg-emerald-600 font-bold text-sm">🚦 青信号発進お知らせ</button>
+    </div>
+  </div>
+
+  <!-- 設定モーダル -->
+  <div id="settings-modal" class="hidden fixed inset-0 bg-black/75 z-40 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-xs max-h-[90vh] overflow-y-auto space-y-2.5 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+        <h3 class="font-bold text-base">⚙️ AI運転支援 設定</h3>
+        <button type="button" onclick="toggleSettings()" class="text-xs px-2.5 py-1 bg-slate-800 rounded-lg border border-slate-600">閉じる</button>
+      </div>
+
+      <label class="flex items-center justify-between text-sm font-bold bg-slate-800/70 p-2.5 rounded-xl">
+        <span>💥 前車衝突アラーム (FCW)</span>
+        <input id="opt-fcw" type="checkbox" checked class="w-5 h-5 accent-red-500">
+      </label>
+      <label class="flex items-center justify-between text-sm font-bold bg-slate-800/70 p-2.5 rounded-xl">
+        <span>📏 前車車間アラーム (HMW)</span>
+        <input id="opt-hmw" type="checkbox" checked class="w-5 h-5 accent-amber-500">
+      </label>
+      <label class="flex items-center justify-between text-sm font-bold bg-slate-800/70 p-2.5 rounded-xl">
+        <span>🚗💨 前車発進お知らせ</span>
+        <input id="opt-tmn" type="checkbox" checked class="w-5 h-5 accent-sky-500">
+      </label>
+      <label class="flex items-center justify-between text-sm font-bold bg-slate-800/70 p-2.5 rounded-xl">
+        <span>🚦 青信号発進お知らせ</span>
+        <input id="opt-signal" type="checkbox" checked class="w-5 h-5 accent-emerald-500">
+      </label>
+      <label class="flex items-center justify-between text-sm font-bold bg-slate-800/70 p-2.5 rounded-xl">
+        <span>🔊 警告音・通知音</span>
+        <input id="opt-sound" type="checkbox" checked class="w-5 h-5 accent-blue-500">
+      </label>
+      <label class="flex items-center justify-between text-sm font-bold bg-emerald-950/70 border border-emerald-700/60 p-2.5 rounded-xl">
+        <span>📝 シートに日時・場所を記録</span>
+        <input id="opt-log" type="checkbox" checked class="w-5 h-5 accent-emerald-500">
+      </label>
+
+      <div class="flex items-center justify-between text-xs font-bold bg-slate-800/70 p-2.5 rounded-xl">
+        <span>車間警告の基準距離</span>
+        <select id="param-min-dist" class="bg-slate-950 border border-slate-600 rounded-lg p-1.5 text-white">
+          <option value="8">8 m 未満</option>
+          <option value="12" selected>12 m 未満</option>
+          <option value="18">18 m 未満</option>
+          <option value="25">25 m 未満</option>
+        </select>
+      </div>
+
+      <!-- アラーム回数・鳴動設定 -->
+      <div class="border-t border-slate-700 pt-2.5 mt-1 space-y-2">
+        <div class="text-[11px] font-bold text-slate-400">🔔 アラーム音の回数・鳴り方</div>
+        <div class="flex items-center justify-between text-xs font-bold bg-slate-800/70 p-2.5 rounded-xl">
+          <span>💥 衝突アラーム回数</span>
+          <select id="param-fcw-count" onchange="rebuildAlertAudio()" class="bg-slate-950 border border-slate-600 rounded-lg p-1.5 text-white">
+            <option value="3">3 回</option>
+            <option value="4">4 回</option>
+            <option value="5" selected>5 回（激しめ）</option>
+            <option value="6">6 回</option>
+            <option value="8">8 回</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between text-xs font-bold bg-slate-800/70 p-2.5 rounded-xl">
+          <span>📏 車間短い間は鳴り続ける</span>
+          <input id="opt-hmw-repeat" type="checkbox" checked class="w-5 h-5 accent-amber-500">
+        </div>
+        <div class="flex items-center justify-between text-xs font-bold bg-slate-800/70 p-2.5 rounded-xl">
+          <span>🚗 発進お知らせ回数</span>
+          <select id="param-tmn-count" onchange="rebuildAlertAudio()" class="bg-slate-950 border border-slate-600 rounded-lg p-1.5 text-white">
+            <option value="1">1 回</option>
+            <option value="2" selected>2 回</option>
+            <option value="3">3 回</option>
+            <option value="4">4 回</option>
+            <option value="5">5 回</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between text-xs font-bold bg-slate-800/70 p-2.5 rounded-xl">
+          <span>🚦 青信号お知らせ回数</span>
+          <select id="param-green-count" onchange="rebuildAlertAudio()" class="bg-slate-950 border border-slate-600 rounded-lg p-1.5 text-white">
+            <option value="1">1 回</option>
+            <option value="2" selected>2 回</option>
+            <option value="3">3 回</option>
+            <option value="4">4 回</option>
+            <option value="5">5 回</option>
+          </select>
+        </div>
+      </div>
+
+      <button type="button" onclick="flushAdasLogsNow(true)" class="w-full py-2.5 rounded-xl bg-slate-700 active:bg-slate-600 text-xs font-bold text-white border border-slate-500">
+        ☁️ 未送信ログを今すぐシートへ送信
+      </button>
+
+      <div class="text-[11px] text-slate-400 leading-relaxed pt-1">
+        ※全画面PWA版：ログのみ裏側で12秒ごとにGASへ送信されます。
+      </div>
+      <div class="text-right text-[10px] text-slate-500">Version: v1.1.0 PWA / 2026/12/21</div>
+    </div>
   </div>
 
   <script>
-    // ★ ご自身のGASウェブアプリURL（/exec で終わるURL）
-    const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbyTqJ8Zfn_uXISq5qQW5FN3zlgVaSYL9NHkvr_GoQljC_lYkxAvvnjv6zvJgOZuyTqZlg/exec";
+    // =========================================================================
+    // ★ ログ送信先 GAS ウェブアプリURL
+    // =========================================================================
+    const GAS_LOG_URL = "https://script.google.com/macros/s/AKfycbyTqJ8Zfn_uXISq5qQW5FN3zlgVaSYL9NHkvr_GoQljC_lYkxAvvnjv6zvJgOZuyTqZlg/exec";
 
-    document.getElementById('launch-link').href = GAS_WEBAPP_URL;
+    // =========================================================================
+    // 状態変数
+    // =========================================================================
+    let model = null;
+    let stream = null;
+    let isRunning = false;
+    let detectTimer = null;
 
-    // 「ホーム画面に追加されたアプリ（standalone）」から起動したときだけ自動ジャンプする
-    // （Safariで初めて開いたときに、ホーム画面に追加する余裕を持たせるため）
-    const isStandalone = window.navigator.standalone === true ||
-      window.matchMedia('(display-mode: standalone)').matches;
+    // GPS速度・座標
+    let gpsWatchId = null;
+    let currentSpeedKmh = 0;
+    let currentLat = null;
+    let currentLng = null;
 
-    if (isStandalone && GAS_WEBAPP_URL) {
-      window.location.replace(GAS_WEBAPP_URL);
+    // 車両追跡用（推定距離＆TTC計算）
+    let prevTargetWidthRatio = null;
+    let prevTargetTimeMs = 0;
+    let stoppedLeadCarWidth = null;
+    let lastLeadCarSeenMs = 0;
+
+    // 信号状態追跡用（赤 → 青 変化検知）
+    let prevSignalState = 'unknown';
+    let redSeenAtMs = 0;
+
+    // アラート制御
+    let lastAlertMs = { fcw: 0, hmw: 0, tmn: 0, green: 0 };
+    let lastLogMs = { fcw: 0, hmw: 0, tmn: 0, green: 0 };
+    let bannerHideTimer = null;
+
+    // 非同期バッチログ送信キュー
+    const ADAS_LOGS_KEY = 'adas_unsent_logs_v1';
+    let unsentAdasLogs = [];
+    let isFlushingLogs = false;
+
+    // 音声エンジン
+    let audioMap = null;
+    let audioUnlocked = false;
+
+    const video = document.getElementById('camera-video');
+    const canvas = document.getElementById('overlay-canvas');
+    const ctx = canvas.getContext('2d');
+    const sampleCanvas = document.getElementById('sample-canvas');
+    const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+    window.addEventListener('load', () => {
+      unsentAdasLogs = loadAdasLogsFromStorage();
+      updateLogBadge();
+      setInterval(() => flushAdasLogsNow(false), 12000);
+      window.addEventListener('online', () => flushAdasLogsNow(false));
+    });
+
+    // =========================================================================
+    // 非同期ログ記録キュー（GitHub Pages -> GAS doPost 送信）
+    // =========================================================================
+    function loadAdasLogsFromStorage() {
+      try {
+        const raw = localStorage.getItem(ADAS_LOGS_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveAdasLogsToStorage() {
+      try {
+        localStorage.setItem(ADAS_LOGS_KEY, JSON.stringify(unsentAdasLogs));
+      } catch (e) {}
+      updateLogBadge();
+    }
+
+    function updateLogBadge() {
+      const badge = document.getElementById('log-badge');
+      if (!badge) return;
+      if (unsentAdasLogs.length > 0) {
+        badge.textContent = `未送信:${unsentAdasLogs.length}`;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    function formatDateTime(d) {
+      const p = n => (n < 10 ? '0' : '') + n;
+      return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+
+    function enqueueAdasLog(kind, typeLabel, detail, note) {
+      if (!document.getElementById('opt-log').checked) return;
+
+      const now = Date.now();
+      const minInterval = (kind === 'hmw') ? 5000 : 2500;
+      if (now - (lastLogMs[kind] || 0) < minInterval) return;
+      lastLogMs[kind] = now;
+
+      unsentAdasLogs.push({
+        timestamp: formatDateTime(new Date(now)),
+        type: typeLabel,
+        detail: detail || '',
+        speedKmh: Number(currentSpeedKmh.toFixed(1)),
+        lat: currentLat,
+        lng: currentLng,
+        note: note || ''
+      });
+
+      if (unsentAdasLogs.length > 300) {
+        unsentAdasLogs = unsentAdasLogs.slice(-300);
+      }
+      saveAdasLogsToStorage();
+    }
+
+    async function flushAdasLogsNow(showNotice) {
+      if (isFlushingLogs || unsentAdasLogs.length === 0) {
+        if (showNotice) showBanner('未送信ログはありません', 'すべてスプレッドシートへ保存済みです', 'tmn');
+        return;
+      }
+      if (!GAS_LOG_URL) return;
+
+      isFlushingLogs = true;
+      const batch = unsentAdasLogs.slice();
+
+      try {
+        // GitHub Pages から GAS へ CORS エラーを起こさずに確実に送るため no-cors + text/plain で送信
+        await fetch(GAS_LOG_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ logs: batch })
+        });
+        unsentAdasLogs = unsentAdasLogs.slice(batch.length);
+        saveAdasLogsToStorage();
+        if (showNotice) showBanner('シート送信完了', `${batch.length}件のアラームを送信しました`, 'green');
+      } catch (e) {
+        if (showNotice) showBanner('送信保留', '電波の良い場所で再送信します', 'hmw');
+      } finally {
+        isFlushingLogs = false;
+      }
+    }
+
+    // =========================================================================
+    // 音声（WAV生成）
+    // =========================================================================
+    function buildWavUrl(tones) {
+      const sampleRate = 22050;
+      let total = 0;
+      tones.forEach(t => { total += Math.floor(sampleRate * (t.dur + (t.gap || 0))); });
+      const buf = new ArrayBuffer(44 + total * 2);
+      const view = new DataView(buf);
+      const ws = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      ws(0, 'RIFF'); view.setUint32(4, 36 + total * 2, true); ws(8, 'WAVE');
+      ws(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true); ws(36, 'data'); view.setUint32(40, total * 2, true);
+      let off = 44;
+      tones.forEach(t => {
+        const n = Math.floor(sampleRate * t.dur);
+        const g = Math.floor(sampleRate * (t.gap || 0));
+        const vol = t.vol || 0.8;
+        for (let i = 0; i < n; i++) {
+          let env = 1;
+          if (i < 120) env = i / 120;
+          else if (i > n - 200) env = Math.max(0, (n - i) / 200);
+          const s = Math.sin(2 * Math.PI * t.freq * (i / sampleRate)) * vol * env;
+          view.setInt16(off, Math.max(-32767, Math.min(32767, Math.floor(s * 32767))), true);
+          off += 2;
+        }
+        for (let i = 0; i < g; i++) { view.setInt16(off, 0, true); off += 2; }
+      });
+      return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+    }
+
+    function ensureAudio() {
+      if (audioMap) return;
+      rebuildAlertAudio();
+    }
+
+    function rebuildAlertAudio() {
+      const fcwN = parseInt((document.getElementById('param-fcw-count') || {}).value || '5', 10);
+      const tmnN = parseInt((document.getElementById('param-tmn-count') || {}).value || '2', 10);
+      const greenN = parseInt((document.getElementById('param-green-count') || {}).value || '2', 10);
+
+      const fcwTones = [];
+      for (let i = 0; i < fcwN; i++) {
+        fcwTones.push({ freq: (i % 2 === 0) ? 1850 : 1250, dur: 0.085, gap: 0.035, vol: 0.98 });
+      }
+
+      const tmnTones = [];
+      for (let i = 0; i < tmnN; i++) {
+        tmnTones.push({ freq: 880, dur: 0.08, gap: 0.02, vol: 0.8 });
+        tmnTones.push({ freq: 1320, dur: 0.14, gap: (i < tmnN - 1) ? 0.12 : 0, vol: 0.8 });
+      }
+
+      const greenTones = [];
+      for (let i = 0; i < greenN; i++) {
+        greenTones.push({ freq: 1046, dur: 0.08, gap: 0.02, vol: 0.8 });
+        greenTones.push({ freq: 1568, dur: 0.15, gap: (i < greenN - 1) ? 0.12 : 0, vol: 0.8 });
+      }
+
+      audioMap = {
+        fcw: new Audio(buildWavUrl(fcwTones)),
+        hmw: new Audio(buildWavUrl([
+          { freq: 920, dur: 0.11, gap: 0.05, vol: 0.85 },
+          { freq: 920, dur: 0.11, vol: 0.85 }
+        ])),
+        tmn: new Audio(buildWavUrl(tmnTones)),
+        green: new Audio(buildWavUrl(greenTones)),
+        notice: new Audio(buildWavUrl([
+          { freq: 880, dur: 0.10, gap: 0.03, vol: 0.75 },
+          { freq: 1320, dur: 0.18, vol: 0.75 }
+        ]))
+      };
+    }
+
+    function unlockAndTestAudio() {
+      ensureAudio();
+      if (!audioUnlocked) {
+        audioUnlocked = true;
+        Object.values(audioMap).forEach(a => {
+          a.muted = true;
+          const p = a.play();
+          if (p && p.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
+          else { a.pause(); a.currentTime = 0; a.muted = false; }
+        });
+      }
+      playSound('notice');
+    }
+
+    function playSound(key) {
+      if (!document.getElementById('opt-sound').checked) return;
+      ensureAudio();
+      const a = audioMap[key];
+      if (!a) return;
+      a.pause(); a.muted = false; a.currentTime = 0;
+      const p = a.play();
+      if (p && p.catch) p.catch(() => {});
+    }
+
+    // =========================================================================
+    // UIモーダル・バナー制御
+    // =========================================================================
+    function toggleTestMenu() {
+      document.getElementById('test-modal').classList.toggle('hidden');
+    }
+    function toggleSettings() {
+      document.getElementById('settings-modal').classList.toggle('hidden');
+    }
+
+    function showBanner(title, sub, kind) {
+      const vp = document.getElementById('viewport');
+      const banner = document.getElementById('alert-banner');
+      document.getElementById('alert-title').textContent = title;
+      document.getElementById('alert-sub').textContent = sub;
+
+      banner.className = 'absolute top-24 left-4 right-4 z-30 rounded-2xl p-4 text-center shadow-2xl border-2 ';
+      vp.classList.remove('alert-flash', 'notice-flash');
+
+      if (kind === 'fcw') {
+        banner.className += 'bg-red-700/95 border-red-300 text-white';
+        vp.classList.add('alert-flash');
+      } else if (kind === 'hmw') {
+        banner.className += 'bg-amber-600/95 border-amber-200 text-white';
+      } else if (kind === 'tmn' || kind === 'green') {
+        banner.className += 'bg-emerald-600/95 border-emerald-200 text-white';
+        vp.classList.add('notice-flash');
+      }
+
+      if (bannerHideTimer) clearTimeout(bannerHideTimer);
+      bannerHideTimer = setTimeout(() => {
+        banner.classList.add('hidden');
+        vp.classList.remove('alert-flash', 'notice-flash');
+      }, kind === 'fcw' ? 1800 : 2400);
+    }
+
+    function simulateEvent(kind) {
+      toggleTestMenu();
+      unlockAndTestAudio();
+      if (kind === 'fcw') {
+        const n = parseInt((document.getElementById('param-fcw-count') || {}).value || '5', 10);
+        showBanner('💥 衝突注意！急接近', `テスト：${n}回連続警報 / TTC 1.6秒`, 'fcw');
+        playSound('fcw');
+        enqueueAdasLog('fcw', '💥 衝突警報(FCW)', `TTC 1.6秒（${n}回鳴動）`, 'テスト');
+      } else if (kind === 'hmw') {
+        showBanner('📏 車間が近すぎます', 'テスト：推定車間 7.2m（基準 12m未満）', 'hmw');
+        playSound('hmw');
+        enqueueAdasLog('hmw', '📏 車間警告(HMW)', '推定車間 7.2m', 'テスト');
+      } else if (kind === 'tmn') {
+        const n = parseInt((document.getElementById('param-tmn-count') || {}).value || '2', 10);
+        showBanner('🚗💨 前の車が発進しました', `テスト：${n}回通知`, 'tmn');
+        playSound('tmn');
+        enqueueAdasLog('tmn', '🚗 前車発進通知', `${n}回通知`, 'テスト');
+      } else if (kind === 'green') {
+        const n = parseInt((document.getElementById('param-green-count') || {}).value || '2', 10);
+        showBanner('🚦 青信号に変わりました', `テスト：${n}回通知`, 'green');
+        playSound('green');
+        enqueueAdasLog('green', '🚦 青信号発進通知', `${n}回通知`, 'テスト');
+      }
+    }
+
+    // =========================================================================
+    // GPS速度・座標取得
+    // =========================================================================
+    function startGps() {
+      if (!navigator.geolocation || gpsWatchId !== null) return;
+      gpsWatchId = navigator.geolocation.watchPosition(
+        pos => {
+          currentLat = Number(pos.coords.latitude.toFixed(6));
+          currentLng = Number(pos.coords.longitude.toFixed(6));
+          const s = pos.coords.speed;
+          currentSpeedKmh = (s !== null && s >= 0) ? s * 3.6 : 0;
+          document.getElementById('speed-badge').textContent = `${currentSpeedKmh.toFixed(0)} km/h`;
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+      );
+    }
+    function stopGps() {
+      if (gpsWatchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchId);
+        gpsWatchId = null;
+      }
+      document.getElementById('speed-badge').textContent = '-- km/h';
+    }
+
+    // =========================================================================
+    // カメラ起動 ＆ エッジAI（COCO-SSD）読み込み
+    // =========================================================================
+    async function toggleCamera() {
+      const btn = document.getElementById('start-btn');
+      if (isRunning) {
+        isRunning = false;
+        if (detectTimer) clearTimeout(detectTimer);
+        stopGps();
+        flushAdasLogsNow(false);
+        if (stream) {
+          stream.getTracks().forEach(t => t.stop());
+          stream = null;
+        }
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        btn.textContent = '📷 カメラ＆AI監視を開始';
+        btn.className = 'flex-1 py-3.5 rounded-xl bg-sky-600 active:bg-sky-700 text-white font-black text-base shadow-lg';
+        document.getElementById('ai-badge').textContent = '停止中';
+        return;
+      }
+
+      unlockAndTestAudio();
+      const badge = document.getElementById('ai-badge');
+      btn.disabled = true;
+      badge.textContent = 'カメラ起動中...';
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+
+        if (!model) {
+          badge.textContent = 'AIモデル読込中...';
+          model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+        }
+
+        isRunning = true;
+        startGps();
+        badge.textContent = '🟢 AI監視中';
+        btn.textContent = '⏹️ 監視を停止';
+        btn.className = 'flex-1 py-3.5 rounded-xl bg-red-600 active:bg-red-700 text-white font-black text-base shadow-lg';
+        btn.disabled = false;
+        runDetectionLoop();
+      } catch (err) {
+        badge.textContent = '起動エラー';
+        btn.disabled = false;
+        showBanner('カメラを起動できませんでした', err.message || '権限を確認してください', 'hmw');
+      }
+    }
+
+    // =========================================================================
+    // メイン検出ループ（1秒間に約5〜6フレーム）
+    // =========================================================================
+    async function runDetectionLoop() {
+      if (!isRunning || !model) return;
+
+      if (video.readyState >= 2) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        const predictions = await model.detect(video, 10, 0.35);
+        processPredictions(predictions);
+      }
+
+      detectTimer = setTimeout(runDetectionLoop, 180);
+    }
+
+    function processPredictions(preds) {
+      const w = canvas.width;
+      const h = canvas.height;
+      const now = Date.now();
+      const isStopped = currentSpeedKmh < 3.0;
+
+      const vehicleClasses = ['car', 'bus', 'truck'];
+      let leadCar = null;
+      let bestScore = -1;
+      let bestLight = null;
+
+      preds.forEach(p => {
+        const [x, y, bw, bh] = p.bbox;
+        const cx = x + bw / 2;
+
+        if (vehicleClasses.includes(p.class)) {
+          const centerDist = Math.abs(cx - w / 2) / w;
+          if (centerDist < 0.32) {
+            const area = bw * bh;
+            const score = area * (1 - centerDist);
+            if (score > bestScore) {
+              bestScore = score;
+              leadCar = p;
+            }
+          }
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x, y, bw, bh);
+        }
+
+        if (p.class === 'traffic light' && y < h * 0.55) {
+          if (!bestLight || (bw * bh) > (bestLight.bbox[2] * bestLight.bbox[3])) {
+            bestLight = p;
+          }
+        }
+      });
+
+      if (leadCar) {
+        const [x, y, bw, bh] = leadCar.bbox;
+        const widthRatio = bw / w;
+        const estDistM = Math.max(1.0, Math.min(80.0, 2.2 / Math.max(0.03, widthRatio)));
+        document.getElementById('metric-dist').textContent = `${estDistM.toFixed(1)} m`;
+
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(x, y, bw, bh);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 18px sans-serif';
+        ctx.fillText(`前車 ${estDistM.toFixed(1)}m`, x, Math.max(20, y - 6));
+
+        let ttc = null;
+        if (prevTargetWidthRatio !== null && now > prevTargetTimeMs) {
+          const dt = (now - prevTargetTimeMs) / 1000.0;
+          if (dt > 0.08 && dt < 1.5) {
+            const dRatio = (widthRatio - prevTargetWidthRatio) / dt;
+            if (dRatio > 0.04) {
+              ttc = widthRatio / dRatio;
+            }
+          }
+        }
+        document.getElementById('metric-ttc').textContent = (ttc !== null && ttc < 15) ? `${ttc.toFixed(1)} 秒` : '-- 秒';
+
+        if (document.getElementById('opt-fcw').checked && ttc !== null && ttc < 2.2 && estDistM < 25) {
+          if (now - lastAlertMs.fcw > 1800) {
+            lastAlertMs.fcw = now;
+            showBanner('💥 衝突注意！急接近', `TTC ${ttc.toFixed(1)}秒 / 推定 ${estDistM.toFixed(1)}m`, 'fcw');
+            playSound('fcw');
+            enqueueAdasLog('fcw', '💥 衝突警報(FCW)', `TTC ${ttc.toFixed(1)}秒 / 推定 ${estDistM.toFixed(1)}m`);
+          }
+        } else if (document.getElementById('opt-hmw').checked && !isStopped) {
+          const minDist = parseFloat(document.getElementById('param-min-dist').value) || 12;
+          const repeatHmw = document.getElementById('opt-hmw-repeat').checked;
+          const cooldownMs = repeatHmw ? 1200 : 6000;
+          if (estDistM < minDist && now - lastAlertMs.hmw > cooldownMs) {
+            lastAlertMs.hmw = now;
+            showBanner('📏 車間が近すぎます', `推定 ${estDistM.toFixed(1)}m（基準 ${minDist}m未満）`, 'hmw');
+            playSound('hmw');
+            enqueueAdasLog('hmw', '📏 車間警告(HMW)', `推定 ${estDistM.toFixed(1)}m（基準 ${minDist}m未満）`);
+          }
+        }
+
+        if (isStopped) {
+          if (stoppedLeadCarWidth === null) {
+            stoppedLeadCarWidth = widthRatio;
+          } else if (document.getElementById('opt-tmn').checked && widthRatio < stoppedLeadCarWidth * 0.72) {
+            if (now - lastAlertMs.tmn > 4000) {
+              lastAlertMs.tmn = now;
+              showBanner('🚗💨 前の車が発進しました', '安全を確認して発進してください', 'tmn');
+              playSound('tmn');
+              enqueueAdasLog('tmn', '🚗 前車発進通知', `推定 ${estDistM.toFixed(1)}m`);
+            }
+            stoppedLeadCarWidth = widthRatio;
+          } else if (widthRatio > stoppedLeadCarWidth) {
+            stoppedLeadCarWidth = widthRatio;
+          }
+        } else {
+          stoppedLeadCarWidth = null;
+        }
+
+        prevTargetWidthRatio = widthRatio;
+        prevTargetTimeMs = now;
+        lastLeadCarSeenMs = now;
+      } else {
+        document.getElementById('metric-dist').textContent = '-- m';
+        document.getElementById('metric-ttc').textContent = '-- 秒';
+        prevTargetWidthRatio = null;
+        if (now - lastLeadCarSeenMs > 2000) stoppedLeadCarWidth = null;
+      }
+
+      if (bestLight) {
+        const [lx, ly, lw, lh] = bestLight.bbox;
+        const sigColor = detectSignalColor(lx, ly, lw, lh);
+
+        ctx.strokeStyle = sigColor === 'red' ? '#ef4444' : (sigColor === 'green' ? '#10b981' : '#eab308');
+        ctx.lineWidth = 4;
+        ctx.strokeRect(lx, ly, lw, lh);
+
+        const sigEl = document.getElementById('metric-signal');
+        if (sigColor === 'red') {
+          sigEl.textContent = '🔴 赤';
+          sigEl.className = 'text-lg font-black text-red-400';
+          redSeenAtMs = now;
+        } else if (sigColor === 'green') {
+          sigEl.textContent = '🟢 青';
+          sigEl.className = 'text-lg font-black text-emerald-400';
+          if (
+            document.getElementById('opt-signal').checked &&
+            isStopped &&
+            prevSignalState === 'red' &&
+            (now - redSeenAtMs < 60000) &&
+            (now - lastAlertMs.green > 4000)
+          ) {
+            lastAlertMs.green = now;
+            showBanner('🚦 青信号に変わりました', '安全を確認して発進してください', 'green');
+            playSound('green');
+            enqueueAdasLog('green', '🚦 青信号発進通知', '赤→青を検知');
+          }
+        } else {
+          sigEl.textContent = '判定中';
+          sigEl.className = 'text-lg font-black text-slate-300';
+        }
+        prevSignalState = sigColor;
+      } else {
+        document.getElementById('metric-signal').textContent = '--';
+        document.getElementById('metric-signal').className = 'text-lg font-black text-slate-400';
+      }
+    }
+
+    function detectSignalColor(x, y, bw, bh) {
+      const sw = Math.max(8, Math.floor(bw));
+      const sh = Math.max(8, Math.floor(bh));
+      sampleCanvas.width = sw;
+      sampleCanvas.height = sh;
+      sampleCtx.drawImage(video, x, y, bw, bh, 0, 0, sw, sh);
+      const data = sampleCtx.getImageData(0, 0, sw, sh).data;
+
+      let redCount = 0;
+      let greenCount = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (r > 170 && r > g * 1.45 && r > b * 1.45) redCount++;
+        else if (g > 150 && g > r * 1.25 && b > 90) greenCount++;
+      }
+
+      if (redCount > 6 && redCount > greenCount * 1.2) return 'red';
+      if (greenCount > 6 && greenCount > redCount * 1.2) return 'green';
+      return 'unknown';
     }
   </script>
 </body>
