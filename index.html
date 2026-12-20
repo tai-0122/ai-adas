@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>AIカメラ運転支援</title>
+
+  <!-- ★ iPhoneホーム画面アイコン設定（同じフォルダに icon.png を置く） -->
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AI運転支援">
+
+  <!-- ★ Androidホーム画面アイコン設定 -->
+  <link rel="manifest" href="./launcher_manifest.json">
+  <meta name="theme-color" content="#020617">
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #020617;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+    }
+    .icon-preview {
+      width: 96px;
+      height: 96px;
+      border-radius: 22px;
+      margin-bottom: 20px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+      object-fit: cover;
+      background: #1e293b;
+    }
+    h1 {
+      font-size: 20px;
+      font-weight: 800;
+      margin-bottom: 10px;
+    }
+    p {
+      font-size: 13px;
+      color: #94a3b8;
+      line-height: 1.6;
+      margin-bottom: 24px;
+      max-width: 300px;
+    }
+    .btn {
+      display: inline-block;
+      background: #0284c7;
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 800;
+      font-size: 15px;
+      padding: 14px 28px;
+      border-radius: 14px;
+      box-shadow: 0 6px 18px rgba(2, 132, 199, 0.4);
+    }
+    .btn:active { transform: scale(0.97); }
+    .note {
+      margin-top: 28px;
+      font-size: 11px;
+      color: #64748b;
+      line-height: 1.5;
+      border: 1px solid #1e293b;
+      background: #0f172a;
+      padding: 12px 14px;
+      border-radius: 12px;
+      max-width: 320px;
+    }
+  </style>
+</head>
+<body>
+  <img src="./icon.png" alt="アプリアイコン" class="icon-preview" onerror="this.style.display='none'">
+  <h1>AIカメラ運転支援</h1>
+  <p>自動でアプリ画面へ移動します。<br>切り替わらない場合は下のボタンを押してください。</p>
+
+  <!-- ★ ご自身のGASウェブアプリURL -->
+  <a id="launch-link" class="btn" href="https://script.google.com/macros/s/AKfycbyTqJ8Zfn_uXISq5qQW5FN3zlgVaSYL9NHkvr_GoQljC_lYkxAvvnjv6zvJgOZuyTqZlg/exec">
+    🚀 アプリを開く
+  </a>
+
+  <div class="note">
+    <strong>📱 初めて使う方へ</strong><br>
+    Safariの共有ボタン（□↑）から<br>
+    「<strong>ホーム画面に追加</strong>」を押すと、<br>
+    専用アイコンがホーム画面に並びます。
+  </div>
+
+  <script>
+    // ★ ご自身のGASウェブアプリURL（/exec で終わるURL）
+    const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbyTqJ8Zfn_uXISq5qQW5FN3zlgVaSYL9NHkvr_GoQljC_lYkxAvvnjv6zvJgOZuyTqZlg/exec";
+
+    document.getElementById('launch-link').href = GAS_WEBAPP_URL;
+
+    // 「ホーム画面に追加されたアプリ（standalone）」から起動したときだけ自動ジャンプする
+    // （Safariで初めて開いたときに、ホーム画面に追加する余裕を持たせるため）
+    const isStandalone = window.navigator.standalone === true ||
+      window.matchMedia('(display-mode: standalone)').matches;
+
+    if (isStandalone && GAS_WEBAPP_URL) {
+      window.location.replace(GAS_WEBAPP_URL);
+    }
+  </script>
+</body>
+</html>
