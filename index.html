@@ -2,9 +2,10 @@
  * ============================================================================
  * AIカメラ運転支援モニター (ADAS) 完全全画面 PWA版（GitHub Pages用）
  * ============================================================================
- * バージョン: v1.1.0 (PWA Fullscreen)
+ * バージョン: v1.1.1 (PWA Fullscreen)
  * 更新日時:   2026/12/21
  * 内容:       青いGAS帯を完全排除した全画面アプリ版
+ *             上部HUDの掠れ（暗いグラデーション）を解消＆バージョン表示を拡大
  *             FCW衝突警報 / HMW車間警告 / TMN前車発進 / 青信号発進通知
  *             ログ記録のみ裏側で GAS doPost() へ送信
  * ============================================================================
@@ -72,23 +73,23 @@
     <canvas id="sample-canvas" class="hidden"></canvas>
 
     <!-- 上部HUD（ステータスバー） -->
-    <div class="safe-top absolute top-0 left-0 right-0 px-3 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 to-transparent z-20">
+    <div class="safe-top absolute top-0 left-0 right-0 px-3 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/50 via-black/25 to-transparent z-20">
       <div class="flex items-center gap-2 min-w-0">
-        <span id="ai-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800/90 border border-slate-600 text-slate-200 truncate">
+        <span id="ai-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-900/95 border border-slate-500 text-white truncate shadow">
           AI準備中...
         </span>
-        <span id="speed-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800/90 border border-slate-600 text-sky-300 tabular-nums shrink-0">
+        <span id="speed-badge" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-900/95 border border-slate-500 text-sky-300 tabular-nums shrink-0 shadow">
           -- km/h
         </span>
-        <span id="log-badge" onclick="flushAdasLogsNow(true)" class="hidden px-2 py-1 rounded-full text-[11px] font-bold bg-amber-900/90 border border-amber-500 text-amber-200 tabular-nums shrink-0 cursor-pointer">
+        <span id="log-badge" onclick="flushAdasLogsNow(true)" class="hidden px-2 py-1 rounded-full text-[11px] font-bold bg-amber-900/95 border border-amber-400 text-amber-100 tabular-nums shrink-0 cursor-pointer shadow">
           未送信:0
         </span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
-        <button type="button" onclick="toggleTestMenu()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600/90 active:bg-indigo-700 border border-indigo-400/50">
+        <button type="button" onclick="toggleTestMenu()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 active:bg-indigo-700 border border-indigo-300/70 text-white shadow">
           🧪 テスト
         </button>
-        <button type="button" onclick="toggleSettings()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800/90 active:bg-slate-700 border border-slate-600">
+        <button type="button" onclick="toggleSettings()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-900/95 active:bg-slate-700 border border-slate-500 text-white shadow">
           ⚙️
         </button>
       </div>
@@ -125,8 +126,8 @@
           🔊
         </button>
       </div>
-      <!-- 画面右下の目立たないバージョン表示 -->
-      <div class="text-right text-[9px] text-white/35 mt-1 pr-0.5 pointer-events-none">v1.1.0 PWA (2026/12/21)</div>
+      <!-- 画面右下のバージョン表示（少し大きく・見やすく調整） -->
+      <div class="text-right text-xs font-medium text-white/75 mt-1.5 pr-0.5 pointer-events-none">v1.1.1 PWA (2026/12/21)</div>
     </div>
   </div>
 
@@ -233,7 +234,7 @@
       <div class="text-[11px] text-slate-400 leading-relaxed pt-1">
         ※全画面PWA版：ログのみ裏側で12秒ごとにGASへ送信されます。
       </div>
-      <div class="text-right text-[10px] text-slate-500">Version: v1.1.0 PWA / 2026/12/21</div>
+      <div class="text-right text-xs font-medium text-slate-300">Version: v1.1.1 PWA / 2026/12/21</div>
     </div>
   </div>
 
